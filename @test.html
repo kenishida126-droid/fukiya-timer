@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f4f6f1">
-  <title>スポーツ吹矢ノート — 着弾記録</title>
+  <title>スポーツ吹矢ノート — 着矢記録</title>
   <style>
     :root { color-scheme: light; --ink:#20332e; --muted:#687a73; --green:#16745b; --paper:#f4f6f1; }
     * { box-sizing:border-box; }
@@ -15,7 +15,7 @@
     h1 { font-size:36px; margin:5px 0; }
     .intro { color:var(--muted); font-size:16px; margin:0; font-weight:700;}
     .target-wrap { position:relative; }
-    .credit { position:absolute; z-index:2; top:-20px; right:10px; margin:0; color:#c62828; font-size:20px; font-weight:700; text-align:right; white-space:nowrap; }
+    .credit { position:absolute; z-index:2; top:calc(-1em - 4px); right:10px; margin:0; color:#c62828; font-size:20px; font-weight:700; line-height:1; text-align:right; white-space:nowrap; }
     .card { background:transparent; border-radius:0; padding:18px; box-shadow:none; }
     .target-wrap { width:calc(100vw - 8px); margin:0 calc(50% - 50vw + 4px); }
     #target { display:block; width:100%; height:auto; cursor:crosshair; user-select:none; touch-action:pan-x pan-y pinch-zoom; }
@@ -30,7 +30,11 @@
     #clear-round { color:#fff; background:var(--green); }
     #clear-all { color:#c62828; background:#ffeb3b; }
     button:disabled { opacity:.45; cursor:default; }
-    .score-title { font-size:18px; margin:0 0 8px; }
+    .score-heading { display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin:0 0 8px; }
+    .score-title { font-size:24px; margin:0; }
+    .average { font-size:24px; font-weight:800; white-space:nowrap; }
+    .average[hidden] { display:none; }
+    .average-value { color:#c62828; }
     .score-wrap { overflow-x:auto; }
     table { width:100%; border-collapse:collapse; table-layout:fixed; font-size:clamp(18px, 6vw, 30px); }
     th, td { border:1px solid #d8d8d8; padding:9px 5px; text-align:center; white-space:nowrap; }
@@ -41,6 +45,7 @@
     td:nth-child(2) { text-align:left; font-weight:800; letter-spacing:.06em; }
     td:last-child { color:#438de2; font-weight:800; }
     #score-rows tr { cursor:pointer; }
+    #score-rows tr.locked { opacity:.42; cursor:not-allowed; }
     #score-rows tr.selected td { background:#fff2c9; }
     #score-rows tr.selected td:nth-child(2) { color:#c62828; }
     #score-rows tr:active td { background:#ffebad; }
@@ -52,9 +57,9 @@
     <header>
       <div class="eyebrow">SPORTS WELLNESS FUKIYA</div>
       <h1>Score Board</h1>
-      <p class="intro">的をタップして、矢の着弾跡を記録します</p>
+      <p class="intro">的をタップして「着矢点」を記録します</p>
     </header>
-    <section class="card" aria-label="着弾記録">
+    <section class="card" aria-label="着矢記録">
       <div class="target-wrap">
         <svg id="target" viewBox="0 0 260 260" role="img" aria-label="25センチ角の白地を画面幅いっぱいに近く表示。中心から黒点1センチ、白地7点6センチ、赤地5点12センチ、白地3点18センチ、黒地1点24センチ。外側は緑地">
           <defs><filter id="shot-shadow" x="-80%" y="-80%" width="260%" height="260%"><feDropShadow dx="2" dy="3" stdDeviation="2" flood-color="#222" flood-opacity=".55"/></filter></defs>
@@ -74,13 +79,16 @@
           </g>
           <g id="shots"></g>
         </svg>
-        <span class="credit">by Ken.Ishida</span>
+        <span class="credit">ver.1.0　by Ken.Ishida</span>
       </div>
       <div class="actions">
         <button id="undo" type="button" disabled>1矢戻す</button>
         <button id="next-set" type="button" disabled>次のRoundへ</button>
       </div>
-      <h2 class="score-title">スコア表</h2>
+      <div class="score-heading">
+        <h2 class="score-title">スコア表</h2>
+        <div id="average" class="average" hidden>avg.= <span id="average-value" class="average-value"></span></div>
+      </div>
       <div class="score-wrap">
         <table aria-label="ラウンドごとのスコア">
           <thead><tr><th>Rnd.</th><th>Shots</th><th>End</th><th>Acc</th></tr></thead>
@@ -102,6 +110,8 @@
     const clearAllButton = document.querySelector('#clear-all');
     const roundLabel = document.querySelector('#round-label');
     const scoreRows = document.querySelector('#score-rows');
+    const average = document.querySelector('#average');
+    const averageValue = document.querySelector('#average-value');
     const rounds = Array.from({length: 6}, () => []);
     let currentRound = 0;
     let shots = rounds[currentRound];
@@ -128,34 +138,59 @@
       return 0;
     }
 
+    function firstIncompleteRound() {
+      const index = rounds.findIndex(round => round.length < 5);
+      return index < 0 ? rounds.length : index;
+    }
+
+    function canAddShot() {
+      return shots.length < 5 && currentRound === firstIncompleteRound();
+    }
+
     function drawScoreTable() {
       let accumulated = 0;
+      const firstIncomplete = firstIncompleteRound();
       scoreRows.replaceChildren();
       rounds.forEach((round, index) => {
         const scores = round.map(scoreShot);
         const end = scores.reduce((sum, score) => sum + score, 0);
         accumulated += end;
         const row = document.createElement('tr');
+        const selectable = round.length > 0 || index === firstIncomplete;
         row.classList.toggle('selected', index === currentRound);
+        row.classList.toggle('locked', !selectable);
         row.setAttribute('aria-selected', String(index === currentRound));
-        row.tabIndex = 0;
-        row.addEventListener('click', () => {
-          currentRound = index;
-          shots = rounds[currentRound];
-          draw();
-        });
-        row.addEventListener('keydown', event => {
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
+        row.setAttribute('aria-disabled', String(!selectable));
+        row.tabIndex = selectable ? 0 : -1;
+        if (selectable) {
+          row.addEventListener('click', () => {
             currentRound = index;
             shots = rounds[currentRound];
             draw();
-          }
-        });
+          });
+          row.addEventListener('keydown', event => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              currentRound = index;
+              shots = rounds[currentRound];
+              draw();
+            }
+          });
+        }
         const values = [String(index + 1), scores.join(' '), round.length ? String(end) : '', round.length ? String(accumulated) : ''];
         values.forEach(value => { const cell = document.createElement('td'); cell.textContent = value; row.append(cell); });
         scoreRows.append(row);
       });
+
+      const completed = rounds.filter(round => round.length === 5);
+      if (completed.length) {
+        const total = completed.reduce((sum, round) => sum + round.reduce((roundSum, shot) => roundSum + scoreShot(shot), 0), 0);
+        averageValue.textContent = (total / completed.length).toFixed(1);
+        average.hidden = false;
+      } else {
+        average.hidden = true;
+        averageValue.textContent = '';
+      }
     }
 
     function draw(updateScore = true) {
@@ -178,7 +213,9 @@
         text.textContent = String(index + 1);
       });
       undoButton.disabled = shots.length === 0;
-      nextButton.disabled = shots.length !== 5 || currentRound >= rounds.length - 1;
+      const nextRound = currentRound + 1;
+      const firstIncomplete = firstIncompleteRound();
+      nextButton.disabled = shots.length !== 5 || nextRound >= rounds.length || (rounds[nextRound].length === 0 && nextRound !== firstIncomplete);
       if (updateScore) drawScoreTable();
     }
 
@@ -211,7 +248,7 @@
       if (draggingIndex !== null) {
         draggingIndex = null;
         if (svg.hasPointerCapture(event.pointerId)) svg.releasePointerCapture(event.pointerId);
-      } else if (!cancelled && pendingTapPointer === event.pointerId && shots.length < 5) {
+      } else if (!cancelled && pendingTapPointer === event.pointerId && canAddShot()) {
         shots.push(clampShot(targetPoint(event)));
         draw();
       }
@@ -265,7 +302,7 @@
 
     svg.addEventListener('touchend', event => {
       const wasDragging = Number.isInteger(touchDragIndex) && touchDragIndex >= 0;
-      if (!multiTouch && touchStartPoint && touchDragIndex === -1 && !touchMoved && shots.length < 5) {
+      if (!multiTouch && touchStartPoint && touchDragIndex === -1 && !touchMoved && canAddShot()) {
         const touch = event.changedTouches[0];
         shots.push(clampShot(targetPoint(touch)));
         draw();
@@ -285,7 +322,9 @@
     }, {passive:true});
     undoButton.addEventListener('click', () => { shots.pop(); draw(); });
     nextButton.addEventListener('click', () => {
-      if (shots.length !== 5 || currentRound >= rounds.length - 1) return;
+      const nextRound = currentRound + 1;
+      const firstIncomplete = firstIncompleteRound();
+      if (shots.length !== 5 || nextRound >= rounds.length || (rounds[nextRound].length === 0 && nextRound !== firstIncomplete)) return;
       currentRound += 1;
       shots = rounds[currentRound];
       draw();
