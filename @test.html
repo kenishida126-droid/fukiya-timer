@@ -16,7 +16,8 @@
     .intro { color:var(--muted); font-size:14px; margin:0; }
     .card { background:#fff; border-radius:22px; padding:18px; box-shadow:0 8px 30px #20332e0d; }
     .target-wrap { width:calc(100vw - 8px); margin:0 calc(50% - 50vw + 4px); }
-    #target { display:block; width:100%; height:auto; cursor:crosshair; user-select:none; touch-action:pinch-zoom; }
+    #target { display:block; width:100%; height:auto; cursor:crosshair; user-select:none; touch-action:pan-x pan-y pinch-zoom; }
+    #target .shot-mark, #target .shot-mark * { touch-action:none; }
     .actions { display:flex; justify-content:center; gap:10px; flex-wrap:wrap; margin:14px 0 20px; }
     button { font:inherit; font-weight:700; border:0; border-radius:12px; padding:12px 20px; cursor:pointer; }
     #undo { color:var(--green); background:#e8f2ed; }
@@ -26,12 +27,13 @@
     #next-set[hidden] { display:none; }
     .score-title { font-size:18px; margin:0 0 8px; }
     .score-wrap { overflow-x:auto; }
-    table { width:100%; border-collapse:collapse; table-layout:fixed; font-size:14px; }
-    th, td { border:1px solid #d8d8d8; padding:8px 6px; text-align:center; }
+    table { width:100%; border-collapse:collapse; table-layout:fixed; font-size:clamp(18px, 6vw, 30px); }
+    th, td { border:1px solid #d8d8d8; padding:9px 5px; text-align:center; white-space:nowrap; }
     th { background:#9a9a9a; color:#fff; font-weight:700; }
-    th:first-child, td:first-child { width:42px; }
-    th:nth-child(3), td:nth-child(3), th:nth-child(4), td:nth-child(4) { width:48px; }
-    td:nth-child(2) { text-align:left; font-weight:700; white-space:nowrap; }
+    th:first-child, td:first-child { width:22%; }
+    th:nth-child(2), td:nth-child(2) { width:38%; }
+    th:nth-child(3), td:nth-child(3), th:nth-child(4), td:nth-child(4) { width:20%; }
+    td:nth-child(2) { text-align:center; font-weight:800; letter-spacing:.06em; }
     td:last-child { color:#438de2; font-weight:800; }
     .boundary-note { margin:9px 0 0; text-align:center; font-size:12px; color:var(--muted); }
   </style>
@@ -54,6 +56,12 @@
           <circle cx="130" cy="130" r="60" fill="#df2738"/>
           <circle cx="130" cy="130" r="30" fill="#fff"/>
           <circle cx="130" cy="130" r="5" fill="#111"/>
+          <g aria-hidden="true" font-family="system-ui, sans-serif" font-size="10" font-weight="900" text-anchor="middle" fill="#20272c" stroke="#20272c" stroke-width=".25" paint-order="stroke fill">
+            <g><circle cx="130" cy="25" r="7.5" fill="#edf3ff"/><text x="130" y="28">1</text></g>
+            <g><circle cx="130" cy="55" r="7.5" fill="#f7f8ff" stroke="#89919a" stroke-width=".7"/><text x="130" y="58">3</text></g>
+            <g><circle cx="130" cy="85" r="7.5" fill="#edf3ff"/><text x="130" y="88">5</text></g>
+            <g><circle cx="130" cy="110" r="7.5" fill="#f7f8ff" stroke="#89919a" stroke-width=".7"/><text x="130" y="113">7</text></g>
+          </g>
           <g id="shots"></g>
         </svg>
       </div>
@@ -69,7 +77,7 @@
           <tbody id="score-rows"></tbody>
         </table>
       </div>
-      <p class="boundary-note">境界線上は高得点側で採点</p>
+      <p class="boundary-note">着弾跡が得点境界に触れた場合は高得点側で採点</p>
     </section>
   </main>
   <script>
@@ -96,10 +104,11 @@
 
     function scoreShot(shot) {
       const distance = Math.hypot(shot.x - 130, shot.y - 130);
-      if (distance <= 30) return 7;
-      if (distance <= 60) return 5;
-      if (distance <= 90) return 3;
-      if (distance <= 120) return 1;
+      const traceRadius = 8.7;
+      if (distance <= 30 + traceRadius) return 7;
+      if (distance <= 60 + traceRadius) return 5;
+      if (distance <= 90 + traceRadius) return 3;
+      if (distance <= 120 + traceRadius) return 1;
       return 0;
     }
 
@@ -117,22 +126,28 @@
       });
     }
 
-    function draw() {
-      shotsGroup.replaceChildren();
+    function draw(updateScore = true) {
+      while (shotsGroup.children.length > shots.length) shotsGroup.lastElementChild.remove();
       shots.forEach((shot, index) => {
-        const g = document.createElementNS(ns, 'g');
-        const circle = document.createElementNS(ns, 'circle');
+        let g = shotsGroup.children[index];
+        if (!g) {
+          g = document.createElementNS(ns, 'g');
+          g.setAttribute('class', 'shot-mark');
+          g.append(document.createElementNS(ns, 'circle'), document.createElementNS(ns, 'text'));
+          shotsGroup.append(g);
+        }
+        const circle = g.children[0];
         circle.setAttribute('cx', shot.x); circle.setAttribute('cy', shot.y); circle.setAttribute('r', '8');
         circle.setAttribute('fill', '#25e2ef'); circle.setAttribute('stroke', '#111'); circle.setAttribute('stroke-width', '1.4'); circle.setAttribute('filter', 'url(#shot-shadow)');
-        const text = document.createElementNS(ns, 'text');
+        const text = g.children[1];
         text.setAttribute('x', shot.x); text.setAttribute('y', shot.y + 3);
         text.setAttribute('text-anchor', 'middle'); text.setAttribute('font-size', '8'); text.setAttribute('font-weight', '800'); text.setAttribute('fill', '#111');
-        text.textContent = String(index + 1); g.append(circle, text); shotsGroup.append(g);
+        text.textContent = String(index + 1);
       });
       undoButton.disabled = shots.length === 0;
       nextButton.hidden = shots.length !== 5 || currentRound >= rounds.length - 1;
       nextButton.disabled = shots.length !== 5;
-      drawScoreTable();
+      if (updateScore) drawScoreTable();
     }
 
     svg.addEventListener('pointerdown', event => {
@@ -210,16 +225,19 @@
       }
       const touch = event.touches[0];
       if (touchStartClient && Math.hypot(touch.clientX - touchStartClient.x, touch.clientY - touchStartClient.y) > 8) touchMoved = true;
-      if (touchDragIndex === null) return;
+      if (!Number.isInteger(touchDragIndex) || touchDragIndex < 0) return;
       event.preventDefault();
       shots[touchDragIndex] = clampShot(targetPoint(event.touches[0]));
-      draw();
+      draw(false);
     }, {passive:false});
 
     svg.addEventListener('touchend', event => {
+      const wasDragging = Number.isInteger(touchDragIndex) && touchDragIndex >= 0;
       if (!multiTouch && touchStartPoint && touchDragIndex === -1 && !touchMoved && shots.length < 5) {
         const touch = event.changedTouches[0];
         shots.push(clampShot(targetPoint(touch)));
+        draw();
+      } else if (!multiTouch && wasDragging) {
         draw();
       }
       touchStartPoint = null;
