@@ -166,10 +166,44 @@
       return shots.length < 5 && currentRound === firstIncompleteRound();
     }
 
+    let soundContext = null;
+    function playSound(kind) {
+      try {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) return;
+        if (!soundContext) soundContext = new AudioContextClass();
+        if (soundContext.state === 'suspended') soundContext.resume();
+        const now = soundContext.currentTime;
+        const oscillator = soundContext.createOscillator();
+        const gain = soundContext.createGain();
+        oscillator.type = 'sine';
+        if (kind === 'w') {
+          oscillator.frequency.setValueAtTime(880, now);
+          oscillator.frequency.exponentialRampToValueAtTime(1320, now + 0.28);
+          gain.gain.setValueAtTime(0.001, now);
+          gain.gain.linearRampToValueAtTime(0.16, now + 0.025);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+          oscillator.start(now);
+          oscillator.stop(now + 0.5);
+        } else {
+          oscillator.frequency.setValueAtTime(1050, now);
+          oscillator.frequency.exponentialRampToValueAtTime(820, now + 0.055);
+          gain.gain.setValueAtTime(0.001, now);
+          gain.gain.linearRampToValueAtTime(0.11, now + 0.008);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+          oscillator.start(now);
+          oscillator.stop(now + 0.08);
+        }
+        oscillator.connect(gain);
+        gain.connect(soundContext.destination);
+      } catch (_) { /* 音声非対応時も記録操作は続行 */ }
+    }
+
     function addStandaloneShot(point) {
       if (!canAddShot()) return;
       const shotId = nextShotId++;
       shots.push({...clampShot(point), shotId, clusterId: nextClusterId++, motherId:shotId});
+      playSound('tap');
       draw();
     }
 
@@ -177,6 +211,7 @@
       if (!canAddShot() || !shots[index]) return;
       const mother = shots[index];
       shots.push({x:mother.x, y:mother.y, shotId:nextShotId++, clusterId:mother.clusterId, motherId:mother.motherId});
+      playSound('w');
       draw();
     }
 
@@ -389,7 +424,7 @@
         if (svg.hasPointerCapture(event.pointerId)) svg.releasePointerCapture(event.pointerId);
         if (!cancelled) {
           if (didMove) {
-            mergeShotCluster(movedClusterId, targetPoint(event));
+            if (mergeShotCluster(movedClusterId, targetPoint(event))) playSound('w');
             draw();
           }
           else if (tappedShot) addWArrow(selectedIndex);
@@ -468,7 +503,7 @@
         if (touchMoved) {
           const movedClusterId = shots[touchDragIndex].clusterId;
           const touch = event.changedTouches[0];
-          mergeShotCluster(movedClusterId, targetPoint(touch));
+          if (mergeShotCluster(movedClusterId, targetPoint(touch))) playSound('w');
           draw();
         } else if (touchTapOnShot) addWArrow(touchDragIndex);
         else if (canAddShot()) addStandaloneShot(targetPoint(event.changedTouches[0]));
