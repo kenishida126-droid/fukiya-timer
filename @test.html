@@ -20,6 +20,13 @@
     .target-wrap { width:calc(100vw - 8px); margin:0 calc(50% - 50vw + 4px); }
     #target { display:block; width:100%; height:auto; cursor:crosshair; user-select:none; touch-action:pan-x pan-y pinch-zoom; }
     #target .shot-mark, #target .shot-mark * { touch-action:none; }
+    .mark-legend { display:flex; justify-content:center; align-items:center; flex-wrap:wrap; gap:6px 10px; margin:8px auto 0; font-size:clamp(12px, 3.6vw, 16px); }
+    .legend-item { display:flex; align-items:center; gap:4px; white-space:nowrap; }
+    .legend-symbol { width:1.3em; height:1.3em; display:inline-flex; align-items:center; justify-content:center; border:1.5px solid #111; border-radius:50%; flex:none; font-weight:900; line-height:1; }
+    .legend-single { background:#25e2ef; color:#111; }
+    .legend-double { background:#ffeb3b; color:#c62828; }
+    .legend-triple { background:#00ff00; color:#c62828; }
+    .w-score { color:#c62828; font-weight:900; }
     .actions { display:grid; grid-template-columns:1fr 1fr; width:min(100%,420px); margin:14px auto 20px; gap:10px; }
     button { font:inherit; font-weight:700; border:0; border-radius:12px; padding:12px 20px; cursor:pointer; }
     #undo { color:#fff; background:#405b78; }
@@ -47,7 +54,8 @@
     #score-rows tr { cursor:pointer; }
     #score-rows tr.locked { opacity:.42; cursor:not-allowed; }
     #score-rows tr.selected td { background:#fff2c9; }
-    #score-rows tr.selected td:nth-child(2) { color:#c62828; }
+    #score-rows td:nth-child(2), #score-rows tr.selected td:nth-child(2) { color:var(--ink); }
+    #score-rows td:nth-child(2) .w-score { color:#c62828; }
     #score-rows tr:active td { background:#ffebad; }
     .boundary-note { margin:9px 0 0; text-align:center; font-size:12px; color:var(--muted); }
   </style>
@@ -80,6 +88,11 @@
           <g id="shots"></g>
         </svg>
         <span class="credit">ver.1.0　by Ken.Ishida</span>
+      </div>
+      <div class="mark-legend" aria-label="着矢記号の凡例">
+        <span class="legend-item"><span class="legend-symbol legend-single">1</span>:単独矢</span>
+        <span class="legend-item"><span class="legend-symbol legend-double">2</span>:W矢(2本)</span>
+        <span class="legend-item"><span class="legend-symbol legend-triple">3</span>:W矢(3本以上)</span>
       </div>
       <div class="actions">
         <button id="undo" type="button" disabled>1矢戻す</button>
@@ -115,8 +128,14 @@
     const rounds = Array.from({length: 6}, () => []);
     let currentRound = 0;
     let shots = rounds[currentRound];
+    let nextShotId = 1;
+    let nextClusterId = 1;
     const ns = 'http://www.w3.org/2000/svg';
     let draggingIndex = null;
+    let draggingClusterId = null;
+    let pointerStartClient = null;
+    let pointerMoved = false;
+    let pointerTapOnShot = false;
     let pendingTapPointer = null;
 
     function targetPoint(event) {
@@ -147,13 +166,97 @@
       return shots.length < 5 && currentRound === firstIncompleteRound();
     }
 
+    function addStandaloneShot(point) {
+      if (!canAddShot()) return;
+      const shotId = nextShotId++;
+      shots.push({...clampShot(point), shotId, clusterId: nextClusterId++, motherId:shotId});
+      draw();
+    }
+
+    function addWArrow(index) {
+      if (!canAddShot() || !shots[index]) return;
+      const mother = shots[index];
+      shots.push({x:mother.x, y:mother.y, shotId:nextShotId++, clusterId:mother.clusterId, motherId:mother.motherId});
+      draw();
+    }
+
+    function moveShotCluster(clusterId, point) {
+      const position = clampShot(point);
+      shots.forEach(shot => {
+        if (shot.clusterId === clusterId) { shot.x = position.x; shot.y = position.y; }
+      });
+    }
+
+    function clusterSize(clusterId) {
+      return shots.reduce((count, shot) => count + (shot.clusterId === clusterId ? 1 : 0), 0);
+    }
+
+    function markerOverlapRatio(distance, radius = 8.7) {
+      if (distance >= radius * 2) return 0;
+      const offset = distance / (radius * 2);
+      return (2 * Math.acos(offset) - 2 * offset * Math.sqrt(1 - offset * offset)) / Math.PI;
+    }
+
+    function splitNewestWArrow(clusterId) {
+      const indices = [];
+      shots.forEach((shot, index) => { if (shot.clusterId === clusterId) indices.push(index); });
+      if (indices.length < 2) return {index:indices[0], clusterId};
+      const index = indices[indices.length - 1];
+      const newClusterId = nextClusterId++;
+      shots[index].clusterId = newClusterId;
+      shots[index].motherId = shots[index].shotId;
+      return {index, clusterId:newClusterId};
+    }
+
+    function mergeShotCluster(sourceClusterId, point) {
+      const clusters = getClusters();
+      const source = clusters.find(cluster => cluster.id === sourceClusterId);
+      if (!source) return false;
+      let target = null;
+      let nearestOverlap = 0.8;
+      clusters.forEach(cluster => {
+        if (cluster.id === sourceClusterId) return;
+        const distance = Math.hypot(cluster.x - point.x, cluster.y - point.y);
+        const overlap = markerOverlapRatio(distance);
+        if (overlap >= nearestOverlap) { target = cluster; nearestOverlap = overlap; }
+      });
+      if (!target) return false;
+      shots.forEach(shot => {
+        if (shot.clusterId === sourceClusterId) {
+          shot.x = target.x;
+          shot.y = target.y;
+          shot.clusterId = target.id;
+          shot.motherId = target.motherId;
+        }
+      });
+      return true;
+    }
+
+    function getClusters() {
+      const clusters = new Map();
+      shots.forEach((shot, index) => {
+        let cluster = clusters.get(shot.clusterId);
+        if (!cluster) {
+          cluster = {id:shot.clusterId, x:shot.x, y:shot.y, motherId:shot.motherId, count:0, lastIndex:index};
+          clusters.set(shot.clusterId, cluster);
+        }
+        cluster.count += 1;
+        cluster.lastIndex = index;
+      });
+      return Array.from(clusters.values());
+    }
+
     function drawScoreTable() {
       let accumulated = 0;
       const firstIncomplete = firstIncompleteRound();
       scoreRows.replaceChildren();
       rounds.forEach((round, index) => {
-        const scores = round.map(scoreShot);
-        const end = scores.reduce((sum, score) => sum + score, 0);
+        const scores = round.map((shot, shotIndex) => {
+          const mother = round.find(item => item.shotId === shot.motherId) || shot;
+          const isW = round.some(item => item.clusterId === shot.clusterId && item.shotId !== shot.shotId);
+          return {value:scoreShot(mother), isW};
+        });
+        const end = scores.reduce((sum, score) => sum + score.value, 0);
         accumulated += end;
         const row = document.createElement('tr');
         const selectable = round.length > 0 || index === firstIncomplete;
@@ -177,8 +280,18 @@
             }
           });
         }
-        const values = [String(index + 1), scores.join(' '), round.length ? String(end) : '', round.length ? String(accumulated) : ''];
-        values.forEach(value => { const cell = document.createElement('td'); cell.textContent = value; row.append(cell); });
+        const roundCell = document.createElement('td'); roundCell.textContent = String(index + 1);
+        const shotsCell = document.createElement('td');
+        scores.forEach((score, shotIndex) => {
+          if (shotIndex) shotsCell.append(document.createTextNode(' '));
+          const value = document.createElement('span');
+          value.textContent = String(score.value);
+          if (score.isW) value.classList.add('w-score');
+          shotsCell.append(value);
+        });
+        const endCell = document.createElement('td'); endCell.textContent = round.length ? String(end) : '';
+        const accCell = document.createElement('td'); accCell.textContent = round.length ? String(accumulated) : '';
+        row.append(roundCell, shotsCell, endCell, accCell);
         scoreRows.append(row);
       });
 
@@ -195,22 +308,28 @@
 
     function draw(updateScore = true) {
       roundLabel.textContent = `Rnd.${currentRound + 1}`;
-      while (shotsGroup.children.length > shots.length) shotsGroup.lastElementChild.remove();
-      shots.forEach((shot, index) => {
+      const clusters = getClusters();
+      while (shotsGroup.children.length > clusters.length) shotsGroup.lastElementChild.remove();
+      clusters.forEach((cluster, index) => {
         let g = shotsGroup.children[index];
         if (!g) {
           g = document.createElementNS(ns, 'g');
           g.setAttribute('class', 'shot-mark');
-          g.append(document.createElementNS(ns, 'circle'), document.createElementNS(ns, 'text'));
+          g.append(document.createElementNS(ns, 'circle'), document.createElementNS(ns, 'circle'), document.createElementNS(ns, 'text'));
           shotsGroup.append(g);
         }
-        const circle = g.children[0];
-        circle.setAttribute('cx', shot.x); circle.setAttribute('cy', shot.y); circle.setAttribute('r', '8');
-        circle.setAttribute('fill', '#25e2ef'); circle.setAttribute('stroke', '#111'); circle.setAttribute('stroke-width', '1.4'); circle.setAttribute('filter', 'url(#shot-shadow)');
-        const text = g.children[1];
-        text.setAttribute('x', shot.x); text.setAttribute('y', shot.y + 3);
-        text.setAttribute('text-anchor', 'middle'); text.setAttribute('font-size', '8'); text.setAttribute('font-weight', '800'); text.setAttribute('fill', '#111');
-        text.textContent = String(index + 1);
+        const hitArea = g.children[0];
+        hitArea.setAttribute('cx', cluster.x); hitArea.setAttribute('cy', cluster.y); hitArea.setAttribute('r', '18');
+        hitArea.setAttribute('fill', 'transparent'); hitArea.setAttribute('pointer-events', 'all');
+        const circle = g.children[1];
+        circle.setAttribute('cx', cluster.x); circle.setAttribute('cy', cluster.y); circle.setAttribute('r', '8');
+        const markerFill = cluster.count === 1 ? '#25e2ef' : cluster.count === 2 ? '#ffeb3b' : '#00ff00';
+        const markerText = cluster.count === 1 ? '#111' : '#c62828';
+        circle.setAttribute('fill', markerFill); circle.setAttribute('stroke', '#111'); circle.setAttribute('stroke-width', '1.4'); circle.setAttribute('filter', 'url(#shot-shadow)');
+        const text = g.children[2];
+        text.setAttribute('x', cluster.x); text.setAttribute('y', cluster.y + 3);
+        text.setAttribute('text-anchor', 'middle'); text.setAttribute('font-size', '8'); text.setAttribute('font-weight', '900'); text.setAttribute('fill', markerText);
+        text.textContent = String(cluster.lastIndex + 1);
       });
       undoButton.disabled = shots.length === 0;
       const nextRound = currentRound + 1;
@@ -224,33 +343,60 @@
       if (!event.isPrimary) return;
       const point = targetPoint(event);
       let nearest = -1;
-      let nearestDistance = 11;
+      let nearestDistance = 18;
       shots.forEach((shot, index) => {
         const distance = Math.hypot(shot.x - point.x, shot.y - point.y);
         if (distance < nearestDistance) { nearest = index; nearestDistance = distance; }
       });
       if (nearest >= 0) {
         draggingIndex = nearest;
+        draggingClusterId = shots[nearest].clusterId;
+        pointerTapOnShot = nearestDistance <= 8.8;
+        pointerStartClient = {x:event.clientX, y:event.clientY};
+        pointerMoved = false;
         pendingTapPointer = null;
         svg.setPointerCapture(event.pointerId);
       } else {
+        pointerTapOnShot = false;
         pendingTapPointer = event.pointerId;
       }
     });
 
     svg.addEventListener('pointermove', event => {
       if (draggingIndex === null) return;
-      shots[draggingIndex] = clampShot(targetPoint(event));
+      if (pointerStartClient && Math.hypot(event.clientX - pointerStartClient.x, event.clientY - pointerStartClient.y) > 8) pointerMoved = true;
+      if (!pointerMoved) return;
+      if (clusterSize(draggingClusterId) > 1) {
+        const split = splitNewestWArrow(draggingClusterId);
+        draggingIndex = split.index;
+        draggingClusterId = split.clusterId;
+      }
+      moveShotCluster(draggingClusterId, targetPoint(event));
       draw();
     });
 
     function finishPointer(event, cancelled = false) {
       if (draggingIndex !== null) {
+        const selectedIndex = draggingIndex;
+        const didMove = pointerMoved;
+        const movedClusterId = draggingClusterId;
+        const tappedShot = pointerTapOnShot;
         draggingIndex = null;
+        draggingClusterId = null;
+        pointerStartClient = null;
+        pointerMoved = false;
+        pointerTapOnShot = false;
         if (svg.hasPointerCapture(event.pointerId)) svg.releasePointerCapture(event.pointerId);
-      } else if (!cancelled && pendingTapPointer === event.pointerId && canAddShot()) {
-        shots.push(clampShot(targetPoint(event)));
-        draw();
+        if (!cancelled) {
+          if (didMove) {
+            mergeShotCluster(movedClusterId, targetPoint(event));
+            draw();
+          }
+          else if (tappedShot) addWArrow(selectedIndex);
+          else addStandaloneShot(targetPoint(event));
+        }
+      } else if (!cancelled && pendingTapPointer === event.pointerId) {
+        addStandaloneShot(targetPoint(event));
       }
       if (pendingTapPointer === event.pointerId) pendingTapPointer = null;
     }
@@ -261,6 +407,7 @@
     let touchStartPoint = null;
     let touchStartClient = null;
     let touchMoved = false;
+    let touchTapOnShot = false;
     let multiTouch = false;
 
     svg.addEventListener('touchstart', event => {
@@ -268,6 +415,7 @@
         multiTouch = true;
         touchStartPoint = null;
         touchDragIndex = null;
+        touchTapOnShot = false;
         return;
       }
       multiTouch = false;
@@ -275,15 +423,23 @@
       const touch = event.touches[0];
       const point = targetPoint(touch);
       let nearest = -1;
-      let nearestDistance = 11;
+      let nearestDistance = 18;
       shots.forEach((shot, index) => {
         const distance = Math.hypot(shot.x - point.x, shot.y - point.y);
         if (distance < nearestDistance) { nearest = index; nearestDistance = distance; }
       });
       touchDragIndex = nearest;
+      touchTapOnShot = nearest >= 0 && nearestDistance <= 8.8;
       touchStartPoint = point;
       touchStartClient = { x: touch.clientX, y: touch.clientY };
-    }, {passive:true});
+      if (nearest >= 0) event.preventDefault();
+    }, {passive:false});
+
+    document.addEventListener('touchmove', event => {
+      if (event.touches.length === 1 && Number.isInteger(touchDragIndex) && touchDragIndex >= 0) {
+        event.preventDefault();
+      }
+    }, {passive:false, capture:true});
 
     svg.addEventListener('touchmove', event => {
       if (event.touches.length !== 1) {
@@ -295,8 +451,11 @@
       const touch = event.touches[0];
       if (touchStartClient && Math.hypot(touch.clientX - touchStartClient.x, touch.clientY - touchStartClient.y) > 8) touchMoved = true;
       if (!Number.isInteger(touchDragIndex) || touchDragIndex < 0) return;
+      if (!touchMoved) return;
       event.preventDefault();
-      shots[touchDragIndex] = clampShot(targetPoint(event.touches[0]));
+      const clusterId = shots[touchDragIndex].clusterId;
+      if (clusterSize(clusterId) > 1) touchDragIndex = splitNewestWArrow(clusterId).index;
+      moveShotCluster(shots[touchDragIndex].clusterId, targetPoint(touch));
       draw(false);
     }, {passive:false});
 
@@ -304,23 +463,40 @@
       const wasDragging = Number.isInteger(touchDragIndex) && touchDragIndex >= 0;
       if (!multiTouch && touchStartPoint && touchDragIndex === -1 && !touchMoved && canAddShot()) {
         const touch = event.changedTouches[0];
-        shots.push(clampShot(targetPoint(touch)));
-        draw();
+        addStandaloneShot(targetPoint(touch));
       } else if (!multiTouch && wasDragging) {
-        draw();
+        if (touchMoved) {
+          const movedClusterId = shots[touchDragIndex].clusterId;
+          const touch = event.changedTouches[0];
+          mergeShotCluster(movedClusterId, targetPoint(touch));
+          draw();
+        } else if (touchTapOnShot) addWArrow(touchDragIndex);
+        else if (canAddShot()) addStandaloneShot(targetPoint(event.changedTouches[0]));
       }
       touchStartPoint = null;
       touchStartClient = null;
       touchDragIndex = null;
+      touchTapOnShot = false;
     }, {passive:true});
 
     svg.addEventListener('touchcancel', () => {
       touchStartPoint = null;
       touchStartClient = null;
       touchDragIndex = null;
+      touchTapOnShot = false;
       multiTouch = true;
     }, {passive:true});
-    undoButton.addEventListener('click', () => { shots.pop(); draw(); });
+    undoButton.addEventListener('click', () => {
+      const removed = shots.pop();
+      if (removed && removed.shotId === removed.motherId) {
+        const remaining = shots.filter(shot => shot.clusterId === removed.clusterId);
+        if (remaining.length) {
+          const newMotherId = remaining[0].shotId;
+          remaining.forEach(shot => { shot.motherId = newMotherId; });
+        }
+      }
+      draw();
+    });
     nextButton.addEventListener('click', () => {
       const nextRound = currentRound + 1;
       const firstIncomplete = firstIncompleteRound();
