@@ -36,6 +36,35 @@
     .clear-actions button { padding:10px 4px; font-size:clamp(16px, 5.5vw, 24px); white-space:nowrap; }
     #clear-round { color:#fff; background:var(--green); }
     #clear-all { color:#c62828; background:#ffeb3b; }
+    .history-actions { display:grid; grid-template-columns:1fr 1fr; gap:10px; width:min(100%,420px); margin:10px auto 0; }
+    .history-actions button { padding:10px 4px; font-size:clamp(17px, 5.5vw, 24px); white-space:nowrap; }
+    #save-score { color:#fff; background:#405b78; }
+    #open-history { color:#fff; background:#16745b; }
+    #history-screen { width:min(100%,760px); height:100vh; height:100dvh; margin:auto; padding:18px 10px 16px; display:flex; flex-direction:column; overflow:hidden; }
+    #history-screen[hidden] { display:none; }
+    .history-toolbar { display:flex; justify-content:center; gap:10px; margin-bottom:14px; }
+    .history-toolbar button { min-width:100px; font-size:18px; }
+    #history-back { background:#858585; color:#fff; }
+    #history-update { background:#579bd2; color:#fff; }
+    #history-delete { background:#ffeb3b; color:#c62828; }
+    .history-heading { position:relative; height:30px; margin:4px 0 12px; }
+    .history-title { text-align:left; margin:0; font-size:24px; line-height:30px; }
+    .history-overall-average { position:absolute; left:240px; bottom:0; color:#e32636; font-size:24px; line-height:30px; font-weight:800; white-space:nowrap; }
+    .history-overall-average span { display:inline-block; width:46px; text-align:center; font-size:22px; line-height:30px; }
+    .history-overall-average small { font-size:17.6px; line-height:30px; font-weight:800; }
+    .history-table-wrap { flex:1; min-height:0; overflow:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; }
+    #history-table { width:554px; min-width:554px; border-collapse:separate; border-spacing:0; table-layout:fixed; font-size:14px; border-left:2px solid #83b96b; border-top:2px solid #83b96b; }
+    #history-table th, #history-table td { border-right:1px solid #83b96b; border-bottom:1px solid #83b96b; padding:5px 2px; text-align:center; white-space:nowrap; overflow:hidden; }
+    #history-table th { position:sticky; top:0; z-index:2; background:#e7f0e2; color:var(--ink); font-weight:500; border-top:2px solid #83b96b; box-shadow:0 1px 0 #83b96b; }
+    #history-table tr > :first-child { border-left:2px solid #83b96b; }
+    #history-table tr > :last-child { border-right:2px solid #83b96b; }
+    #history-table tbody tr:last-child td { border-bottom:2px solid #83b96b; }
+    #history-table td { height:36px; }
+    #history-table tbody tr { cursor:pointer; }
+    #history-table tbody tr.selected td { background:#fff2c9; }
+    #history-table td.score-high { color:#e32636; font-weight:800; }
+    #history-table td.avg-cell { color:#438de2; font-weight:700; }
+    .history-empty { text-align:center; color:var(--muted); padding:22px 8px; }
     button:disabled { opacity:.45; cursor:default; }
     .score-heading { display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin:0 0 8px; }
     .score-title { font-size:24px; margin:0; }
@@ -112,8 +141,31 @@
         <button id="clear-round" type="button">Rnd. Clear</button>
         <button id="clear-all" type="button">All Clear</button>
       </div>
+      <div class="history-actions">
+        <button id="save-score" type="button">記録</button>
+        <button id="open-history" type="button">履歴表</button>
+      </div>
     </section>
   </main>
+  <section id="history-screen" aria-label="スコア履歴表" hidden>
+    <div class="history-toolbar">
+      <button id="history-back" type="button">戻る</button>
+      <button id="history-update" type="button" disabled>更新</button>
+      <button id="history-delete" type="button" disabled>削除</button>
+    </div>
+    <div class="history-heading">
+      <h2 class="history-title">スコア履歴表</h2>
+      <div class="history-overall-average"><span id="history-overall-average">---</span><small>(=avg.)</small></div>
+    </div>
+    <div class="history-table-wrap">
+      <table id="history-table" aria-label="保存したスコア履歴">
+        <colgroup><col style="width:30px"><col style="width:35px"><col style="width:35px"><col style="width:35px"><col style="width:35px"><col style="width:35px"><col style="width:35px"><col style="width:46px"><col style="width:56px"><col style="width:52px"><col style="width:160px"></colgroup>
+        <thead><tr><th>G</th><th>1R</th><th>2R</th><th>3R</th><th>4R</th><th>5R</th><th>6R</th><th>合計</th><th>avg.</th><th>距離</th><th>日時</th></tr></thead>
+        <tbody id="history-rows"></tbody>
+      </table>
+      <p id="history-empty" class="history-empty" hidden>履歴はまだありません</p>
+    </div>
+  </section>
   <script>
     const svg = document.querySelector('#target');
     const shotsGroup = document.querySelector('#shots');
@@ -121,6 +173,16 @@
     const nextButton = document.querySelector('#next-set');
     const clearRoundButton = document.querySelector('#clear-round');
     const clearAllButton = document.querySelector('#clear-all');
+    const saveScoreButton = document.querySelector('#save-score');
+    const openHistoryButton = document.querySelector('#open-history');
+    const mainScreen = document.querySelector('main');
+    const historyScreen = document.querySelector('#history-screen');
+    const historyRows = document.querySelector('#history-rows');
+    const historyEmpty = document.querySelector('#history-empty');
+    const historyOverallAverage = document.querySelector('#history-overall-average');
+    const historyBackButton = document.querySelector('#history-back');
+    const historyUpdateButton = document.querySelector('#history-update');
+    const historyDeleteButton = document.querySelector('#history-delete');
     const roundLabel = document.querySelector('#round-label');
     const scoreRows = document.querySelector('#score-rows');
     const average = document.querySelector('#average');
@@ -130,6 +192,10 @@
     let shots = rounds[currentRound];
     let nextShotId = 1;
     let nextClusterId = 1;
+    const HISTORY_KEY = 'sportsFukiyaScoreHistory.v1';
+    let historyRecords = loadHistory();
+    let selectedHistoryId = null;
+    let editingHistoryId = null;
     const ns = 'http://www.w3.org/2000/svg';
     let draggingIndex = null;
     let draggingClusterId = null;
@@ -137,6 +203,127 @@
     let pointerMoved = false;
     let pointerTapOnShot = false;
     let pendingTapPointer = null;
+
+    function loadHistory() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+        return Array.isArray(saved) ? saved : [];
+      } catch (_) { return []; }
+    }
+
+    function persistHistory() {
+      try {
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(historyRecords));
+        return true;
+      } catch (_) {
+        alert('履歴を保存できませんでした。ブラウザの保存領域をご確認ください。');
+        return false;
+      }
+    }
+
+    function formatHistoryDate(date = new Date()) {
+      const two = value => String(value).padStart(2, '0');
+      return `${String(date.getFullYear()).slice(-2)}${two(date.getMonth() + 1)}${two(date.getDate())}-${two(date.getHours())}${two(date.getMinutes())}`;
+    }
+
+    function summarizeRounds(savedRounds) {
+      const ends = savedRounds.map(round => round.reduce((sum, shot) => sum + scoreShot(shot), 0));
+      const total = ends.reduce((sum, value) => sum + value, 0);
+      const completedTotal = savedRounds.reduce((sum, round) => round.length === 5 ? sum + round.reduce((roundSum, shot) => roundSum + scoreShot(shot), 0) : sum, 0);
+      const completed = savedRounds.filter(round => round.length === 5).length;
+      return {ends, total, average:completed ? (completedTotal / completed).toFixed(1) : ''};
+    }
+
+    function renderHistory() {
+      historyRows.replaceChildren();
+      const fullRoundRecords = historyRecords.filter(record => record.rounds.length === 6 && record.rounds.every(round => round.length === 5));
+      if (fullRoundRecords.length) {
+        const grandTotal = fullRoundRecords.reduce((sum, record) => sum + summarizeRounds(record.rounds).total, 0);
+        historyOverallAverage.textContent = String(Math.round(grandTotal / fullRoundRecords.length));
+      } else {
+        historyOverallAverage.textContent = '---';
+      }
+      const rowCount = Math.max(20, historyRecords.length);
+      for (let index = 0; index < rowCount; index += 1) {
+        const record = historyRecords[index];
+        const row = document.createElement('tr');
+        if (record) {
+          row.classList.toggle('selected', record.id === selectedHistoryId);
+          row.addEventListener('click', () => {
+            selectedHistoryId = record.id;
+            renderHistory();
+          });
+        }
+        const summary = record ? summarizeRounds(record.rounds) : null;
+        const values = [String(index + 1), ...(summary ? summary.ends.map((score, roundIndex) => record.rounds[roundIndex].length ? String(score) : '') : ['', '', '', '', '', '']), summary ? String(summary.total) : '', summary ? summary.average : '', record ? (record.distance || '8m') : '', record ? (record.date || '') : ''];
+        values.forEach((value, cellIndex) => {
+          const cell = document.createElement('td');
+          cell.textContent = value;
+          if ((cellIndex >= 1 && cellIndex <= 6 && Number(value) >= 31) || (cellIndex === 7 && Number(value) >= 31)) cell.classList.add('score-high');
+          if (cellIndex === 8) cell.classList.add('avg-cell');
+          row.append(cell);
+        });
+        historyRows.append(row);
+      }
+      historyEmpty.hidden = historyRecords.length > 0;
+      document.querySelector('#history-table').hidden = false;
+      historyUpdateButton.disabled = !historyRecords.some(record => record.id === selectedHistoryId);
+      historyDeleteButton.disabled = !historyRecords.some(record => record.id === selectedHistoryId);
+    }
+
+    function showHistory() {
+      renderHistory();
+      mainScreen.hidden = true;
+      historyScreen.hidden = false;
+      window.scrollTo(0, 0);
+    }
+
+    function showBoard() {
+      historyScreen.hidden = true;
+      mainScreen.hidden = false;
+      window.scrollTo(0, 0);
+    }
+
+    function saveCurrentScore() {
+      if (!rounds.some(round => round.length)) {
+        alert('着矢点が記録されていません。');
+        return;
+      }
+      const savedRounds = rounds.map(round => round.map(shot => ({...shot})));
+      if (editingHistoryId) {
+        const index = historyRecords.findIndex(record => record.id === editingHistoryId);
+        if (index >= 0) {
+          historyRecords[index] = {...historyRecords[index], rounds:savedRounds, date:formatHistoryDate()};
+        } else {
+          historyRecords.push({id:`${Date.now()}-${Math.random()}`, rounds:savedRounds, distance:'8m', date:formatHistoryDate()});
+        }
+        editingHistoryId = null;
+      } else {
+        historyRecords.push({id:`${Date.now()}-${Math.random()}`, rounds:savedRounds, distance:'8m', date:formatHistoryDate()});
+      }
+      if (persistHistory()) saveScoreButton.textContent = '記録 ✓';
+    }
+
+    function loadSelectedHistory() {
+      const record = historyRecords.find(item => item.id === selectedHistoryId);
+      if (!record) return;
+      record.rounds.forEach((round, index) => {
+        rounds[index].splice(0, rounds[index].length, ...round.map(shot => ({...shot})));
+      });
+      currentRound = Math.min(firstIncompleteRound(), rounds.length - 1);
+      if (firstIncompleteRound() === rounds.length) {
+        for (let index = rounds.length - 1; index >= 0; index -= 1) {
+          if (rounds[index].length) { currentRound = index; break; }
+        }
+      }
+      shots = rounds[currentRound];
+      nextShotId = Math.max(0, ...rounds.flat().map(shot => Number(shot.shotId) || 0)) + 1;
+      nextClusterId = Math.max(0, ...rounds.flat().map(shot => Number(shot.clusterId) || 0)) + 1;
+      editingHistoryId = record.id;
+      saveScoreButton.textContent = '記録';
+      showBoard();
+      draw();
+    }
 
     function targetPoint(event) {
       const point = svg.createSVGPoint(); point.x = event.clientX; point.y = event.clientY;
@@ -551,6 +738,19 @@
       currentRound = 0;
       shots = rounds[currentRound];
       draw();
+    });
+    saveScoreButton.addEventListener('click', saveCurrentScore);
+    openHistoryButton.addEventListener('click', showHistory);
+    historyBackButton.addEventListener('click', showBoard);
+    historyUpdateButton.addEventListener('click', loadSelectedHistory);
+    historyDeleteButton.addEventListener('click', () => {
+      const index = historyRecords.findIndex(record => record.id === selectedHistoryId);
+      if (index < 0) return;
+      if (!confirm('選択した履歴を削除しますか？')) return;
+      historyRecords.splice(index, 1);
+      selectedHistoryId = null;
+      persistHistory();
+      renderHistory();
     });
     draw();
   </script>
