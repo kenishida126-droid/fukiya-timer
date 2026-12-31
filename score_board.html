@@ -282,7 +282,7 @@
     #zoom-stage .card { padding-bottom:0; }
     #zoom-stage-lower { padding-top:0; }
 
-      .analysis-counts .count-rate-value { font-size:1.219512em; font-weight:800; color:inherit; }
+      .analysis-counts .count-rate-value { display:inline-block; width:2.5em; box-sizing:border-box; text-align:right; font-size:1.219512em; font-weight:800; font-variant-numeric:tabular-nums; color:inherit; }
   </style>
 </head>
 <body>
@@ -467,10 +467,10 @@
         <div class="analysis-counts">
           <span class="count-label game-count-label">Game cnt.</span><span class="count-equals">=</span><span id="analysis-game-cnt" class="count-value">0</span>
           <span class="count-label perfect">Perfect</span><span class="count-equals perfect">=</span><span id="analysis-perfect" class="count-value perfect">0</span>
-          <span class="count-label red">200 over.</span><span class="count-equals red">=</span><span id="analysis-200" class="count-value red">0</span><span id="analysis-200-rate" class="count-rate">/ <span class="count-rate-value">0%</span></span>
-          <span class="count-label red">190 over.</span><span class="count-equals red">=</span><span id="analysis-190" class="count-value red">0</span><span id="analysis-190-rate" class="count-rate">/ <span class="count-rate-value">0%</span></span>
-          <span class="count-label red">180 over.</span><span class="count-equals red">=</span><span id="analysis-180" class="count-value red">0</span><span id="analysis-180-rate" class="count-rate">/ <span class="count-rate-value">0%</span></span>
-          <span class="count-label">170 over.</span><span class="count-equals">=</span><span id="analysis-170" class="count-value">0</span><span id="analysis-170-rate" class="count-rate">/ <span class="count-rate-value">0%</span></span>
+          <span class="count-label red">200 ovr.</span><span class="count-equals red">=</span><span id="analysis-200" class="count-value red">0</span><span id="analysis-200-rate" class="count-rate">/ <span class="count-rate-value">0%</span></span>
+          <span class="count-label red">190 ovr.</span><span class="count-equals red">=</span><span id="analysis-190" class="count-value red">0</span><span id="analysis-190-rate" class="count-rate">/ <span class="count-rate-value">0%</span></span>
+          <span class="count-label red">180 ovr.</span><span class="count-equals red">=</span><span id="analysis-180" class="count-value red">0</span><span id="analysis-180-rate" class="count-rate">/ <span class="count-rate-value">0%</span></span>
+          <span class="count-label">170 ovr.</span><span class="count-equals">=</span><span id="analysis-170" class="count-value">0</span><span id="analysis-170-rate" class="count-rate">/ <span class="count-rate-value">0%</span></span>
           <span class="count-label muted">150 und.</span><span class="count-equals muted">=</span><span id="analysis-150" class="count-value muted">0</span><span id="analysis-150-rate" class="count-rate">/ <span class="count-rate-value">0%</span></span>
         </div>
         <div class="analysis-popup-actions"><button id="analysis-popup-back" type="button">戻る</button></div>
@@ -606,6 +606,7 @@
     const BOARD_STATE_KEY = 'sportsFukiyaCurrentBoard.v1';
     const BACKUP_FORMAT = 'sports-fukiya-scoreboard-backup';
     let historyRecords = loadHistory();
+    renumberHistoryRecords();
     let deletedHistoryBackup = null;
     let pendingClearConfirmation = false;
     let backupImportMode = 'restore';
@@ -616,6 +617,7 @@
     let historyEntryState = 'idle'; // idle / new-select / new-input / edit-select / edit-input
     let directDraft = null;
     let directActiveRound = null;
+    let directInputInvalid = false;
     const ns = 'http://www.w3.org/2000/svg';
     let draggingIndex = null;
     let draggingClusterId = null;
@@ -815,6 +817,7 @@
     }
 
     function beginDirectEdit(record) {
+      directInputInvalid = false;
       directDraft = {isNew:false, id:record.id, scores:Array.from({length:6}, (_,i) => Number.isInteger(record.directScores?.[i]) ? record.directScores[i] : null), distance:record.distance || '10m', originalDistance:record.distance || '10m', originalScores:Array.from({length:6}, (_,i) => Number.isInteger(record.directScores?.[i]) ? record.directScores[i] : null), changed:false};
       historyEntryState = 'edit-input';
       directActiveRound = null;
@@ -829,29 +832,37 @@
     function finishDirectScoreInput(input, roundIndex, moveNext, redraw = true) {
       if (!directDraft) return;
       const raw = input.value.trim();
-      if (!/^\d{1,3}$/.test(raw) || Number(raw) > 35) {
-        playSound('wrong');
-        alert('得点は0～35の整数で入力してください');
-        // 無効値のままフォーカスを強制復帰させると、blur検証が再発火して
-        // 警告が連続する端末がある。入力値を直前の確定値へ戻して終了する。
-        const previous = directDraft?.scores?.[roundIndex];
-        input.value = Number.isInteger(previous) ? String(previous) : '';
+      // 修正モードでは空欄も有効（既存得点の削除）。新規入力では
+      // Rndを飛ばさないため、空欄のまま次へ進むことは引き続き禁止する。
+      const isClearingExistingScore = !directDraft.isNew && raw === '';
+      if (!isClearingExistingScore && (!/^\d{1,3}$/.test(raw) || Number(raw) > 35)) {
+        directInputInvalid = true;
+        // 同じ入力値に対する連続イベント（Androidのtouchend/click等）では
+        // 警告を重ねない。値が編集された時だけ次の警告を許可する。
+        if (input.dataset.invalidValue !== raw) {
+          input.dataset.invalidValue = raw;
+          // 入力欄のblurでは検証しない。セル移動／Enterなど明示操作時だけ
+          // ここへ来るため、無効値は消さずに残して修正できるようにする。
+          playSound('wrong');
+          alert('得点は0～35の整数で入力してください');
+        }
         return false;
       }
-      const score = Number(raw);
+      const score = isClearingExistingScore ? null : Number(raw);
+      directInputInvalid = false;
       if (input.dataset.committed === '1') return true;
       input.dataset.committed = '1';
       directDraft.scores[roundIndex] = score;
       directDraft.changed = directDraft.isNew || directDraft.scores.some((value,index) => value !== directDraft.originalScores[index]) || directDraft.distance !== directDraft.originalDistance;
       if (moveNext && roundIndex < 5) directActiveRound = roundIndex + 1;
-      else directActiveRound = null;
+      else if (redraw) directActiveRound = null;
       if (redraw) {
         renderHistory();
         if (moveNext && roundIndex < 5) focusDirectScoreInput();
       } else {
         const cell = input.parentElement;
         if (cell) {
-          cell.textContent = String(score);
+          cell.textContent = Number.isInteger(score) ? String(score) : '';
           cell.classList.remove('round-perfect','round-silver','round-under25');
           if (score === 35) cell.classList.add('round-perfect');
           else if (score >= 30) cell.classList.add('round-silver');
@@ -876,12 +887,43 @@
     }
 
     function commitDirectEntry() {
-      if (directDraft && !directDraft.isNew && !directDraft.changed) return;
-      if (!directDraft || !directDraft.scores.some(Number.isInteger)) { playSound('wrong'); alert('1R以上の得点を入力してください'); return; }
+      if (!directDraft) return;
+      // iPhoneのテンキー右上のチェック（キーボードを閉じる操作）は
+      // Enterイベントを発生させない。そのため記録ボタンを押した時点で、
+      // 表示中の入力欄の値を明示的に検証・確定してから保存する。
+      const activeInput = historyRows.querySelector('.direct-score-input');
+      if (activeInput && Number.isInteger(directActiveRound)) {
+        const activeRaw = activeInput.value.trim();
+        // 新規入力では、直前までのRndが確定済みで現在欄が空なら、
+        // その空欄は「次のRndへ進む前の待機状態」。未入力として保存を妨げない。
+        // ただし、現在欄に数値が入っている場合は従来どおり検証・確定する。
+        const blankNextRound = directDraft.isNew && activeRaw === '' &&
+          directDraft.scores.some(Number.isInteger);
+        if (!blankNextRound && !finishDirectScoreInput(activeInput, directActiveRound, false, false)) {
+          activeInput.focus();
+          activeInput.select?.();
+          return;
+        }
+      }
+      // 新規・修正のどちらでも、得点が存在するRndの途中に空欄があってはならない。
+      // 末尾の空欄（例：6Rを削除して1R～5Rで終了）は許可する。
+      const lastScoredRound = directDraft.scores.reduce((last, value, index) => Number.isInteger(value) ? index : last, -1);
+      const firstMissingRound = directDraft.scores.findIndex((value, index) => index <= lastScoredRound && !Number.isInteger(value));
+      if (firstMissingRound >= 0) {
+        playSound('wrong');
+        alert(`${firstMissingRound + 1}Rが空欄です。以降のRndに得点があるため、歯抜けにはできません。得点を入力するか、以降のRndを削除してください。`);
+        directActiveRound = firstMissingRound;
+        renderHistory();
+        focusDirectScoreInput();
+        return;
+      }
+      if (!directDraft.isNew && !directDraft.changed) return;
+      if (!directDraft.scores.some(Number.isInteger)) { playSound('wrong'); alert('1R以上の得点を入力してください'); return; }
       const draft = directDraft;
       if (draft.isNew) {
         const record = {id:`${Date.now()}-${Math.random()}`, rounds:Array.from({length:6}, () => []), directScores:draft.scores.slice(), distance:draft.distance, date:formatHistoryDate(), note:'', noteColor:'#111111'};
         historyRecords.push(record);
+        renumberHistoryRecords();
         selectedHistoryId = record.id;
       } else {
         const index = historyRecords.findIndex(record => record.id === draft.id);
@@ -960,7 +1002,7 @@
         const oldDate = record.date || '';
         record.date = newDate;
         // 日付修正時は原本配列そのものを日付順に整列し、Game №の基準を統一する。
-        historyRecords.sort((a, b) => historyDateSortValue(a) - historyDateSortValue(b));
+        renumberHistoryRecords();
         if (!persistHistory()) {
           historyRecords = previousHistoryOrder;
           const originalRecord = historyRecords.find(item => item.id === record.id);
@@ -1111,6 +1153,12 @@
     function renderHistory() {
       historyRows.replaceChildren();
       const visibleRecords = getVisibleHistoryRecords();
+      // Game №はフィルター／合計Sortに左右されない日付順の通し番号とする。
+      // 表示用配列の originalIndex は保存配列の並びに依存するため、日付順順位を別途算出する。
+      const chronologicalRecords = historyRecords
+        .map((record, originalIndex) => ({record, originalIndex}))
+        .sort((a, b) => historyDateSortValue(a.record) - historyDateSortValue(b.record) || a.originalIndex - b.originalIndex);
+      const gameNumberById = new Map(chronologicalRecords.map((item, index) => [item.record.id, index + 1]));
       // avg.は履歴表に現在表示されているGameのうち、6Rnd.完成分を対象にした小計平均。
       // 距離・備考フィルターに追従し、合計Sortでは対象Gameが変わらないため平均値も変わらない。
       const visibleFullRoundRecords = visibleRecords
@@ -1139,8 +1187,8 @@
             // 備考・日時セルは専用の編集処理に任せ、行選択で先に再描画しない。
             if (tappedIndex === 10 || tappedIndex === 11) return;
             const isDirectRecord = Array.isArray(record.directScores);
-            // 通常Gameの距離セルは、行選択後の再タップで距離メニューを開く。
-            if (tappedIndex === 9 && !isDirectRecord) {
+            // 通常Game／直接入力Gameとも、行選択後の距離セル再タップで簡易修正する。
+            if (tappedIndex === 9) {
               if (selectedHistoryId !== record.id) {
                 selectedHistoryId = record.id;
                 historyEntryState = 'idle';
@@ -1152,9 +1200,17 @@
               }
               return;
             }
-            // edit-select中のRndセルタップでは編集を開始しない。
-            // 直接入力Gameは、行/Gを選択して「修正」ボタンを押した後に初めて編集可能。
+            // 直接入力中は、次のRndセルのタップでも現在の入力を確定して移動する。
+            // iPhoneのテンキーにEnterキーがない場合のための共通操作。
             if (isDirectRecord && selectedHistoryId === record.id && historyEntryState === 'edit-input' && directDraft?.id === record.id && tappedIndex >= 1 && tappedIndex <= 6) {
+              const currentInput = historyRows.querySelector('.direct-score-input');
+              if (currentInput && Number.isInteger(directActiveRound)) {
+                if (!finishDirectScoreInput(currentInput, directActiveRound, false, false)) {
+                  currentInput.focus();
+                  currentInput.select?.();
+                  return;
+                }
+              }
               directActiveRound = tappedIndex - 1;
               renderHistory();
               focusDirectScoreInput();
@@ -1168,7 +1224,35 @@
           });
         } else if (index === visibleRecords.length && (!directDraft || directDraft.isNew)) {
           row.classList.add('direct-new-row');
-          bindHistoryTap(row, event => {
+          bindHistoryTap(row, (event, tapTarget) => {
+            const tappedCell = tapTarget?.closest?.('td') || (tapTarget?.tagName === 'TD' ? tapTarget : null);
+            const tappedIndex = tappedCell ? Array.prototype.indexOf.call(row.cells, tappedCell) : -1;
+            // 新規直接入力中は、直後のRndセルをタップすると現在値を確定して次へ進む。
+            if (directDraft?.isNew && historyEntryState === 'new-input' && tappedIndex >= 1 && tappedIndex <= 6) {
+              const tappedRound = tappedIndex - 1;
+              const currentRound = directActiveRound;
+              if (tappedRound === currentRound) {
+                focusDirectScoreInput();
+                return;
+              }
+              // 新規入力はRnd順。次セルへ移る前に、現在Rndの値を必ず検証・確定する。
+              if (tappedRound === currentRound + 1) {
+                const currentInput = historyRows.querySelector('.direct-score-input');
+                if (currentInput && Number.isInteger(currentRound)) {
+                  if (!finishDirectScoreInput(currentInput, currentRound, false, false)) {
+                    currentInput.focus();
+                    currentInput.select?.();
+                    return;
+                  }
+                }
+                directActiveRound = tappedRound;
+                renderHistory();
+                focusDirectScoreInput();
+              } else {
+                playSound('wrong');
+              }
+              return;
+            }
             if (event.target.closest('input, select')) return;
             selectedHistoryId = null;
             historyEntryState = 'new-select';
@@ -1179,7 +1263,7 @@
         }
         const directScores = (record && directDraft && !directDraft.isNew && record.id === directDraft.id) ? directDraft.scores : (record?.directScores || (isNewDraftRow ? directDraft.scores : null));
         const summary = record ? summarizeRounds(record.rounds, directScores) : (isNewDraftRow ? summarizeRounds([], directScores) : null);
-        const values = [record ? String(entry.originalIndex + 1) : (isNewDraftRow || historyEntryState === 'new-select' && index === visibleRecords.length ? String(historyRecords.length + 1) : ''), ...(summary ? summary.ends.map((score, roundIndex) => (Array.isArray(directScores) ? Number.isInteger(directScores[roundIndex]) : record.rounds[roundIndex]?.length) ? String(score) : '') : ['', '', '', '', '', '']), summary ? String(summary.total) : '', summary ? summary.average : '', (record || isNewDraftRow) ? (record?.distance || directDraft.distance || '10m') : '', record ? (record.date || '') : '', record ? (record.note || '') : ''];
+        const values = [record ? String(gameNumberById.get(record.id) ?? entry.originalIndex + 1) : (isNewDraftRow || historyEntryState === 'new-select' && index === visibleRecords.length ? String(historyRecords.length + 1) : ''), ...(summary ? summary.ends.map((score, roundIndex) => (Array.isArray(directScores) ? Number.isInteger(directScores[roundIndex]) : record.rounds[roundIndex]?.length) ? String(score) : '') : ['', '', '', '', '', '']), summary ? String(summary.total) : '', summary ? summary.average : '', (record || isNewDraftRow) ? (record?.distance || directDraft.distance || '10m') : '', record ? (record.date || '') : '', record ? (record.note || '') : ''];
         values.forEach((value, cellIndex) => {
           const cell = document.createElement('td');
           cell.textContent = value;
@@ -1194,7 +1278,26 @@
               input.type = 'text'; input.inputMode = 'numeric'; input.enterKeyHint = 'next'; input.autocomplete = 'off'; input.maxLength = 3;
               input.value = Number.isInteger(directDraft.scores[roundIndex]) ? String(directDraft.scores[roundIndex]) : '';
               input.setAttribute('aria-label', `${roundIndex + 1}R 得点`);
-              input.addEventListener('blur', () => { if (input.value.trim() !== '' && directDraft && historyEntryState === 'edit-input') finishDirectScoreInput(input, roundIndex, false, false); });
+              // blurでは確定・警告を行わない。Androidではセルタップ時にblurが
+              // 先行するため、次セルのタップ処理側で検証してから移動する。
+              input.addEventListener('input', () => {
+                directInputInvalid = false;
+                input.dataset.committed = '0';
+                // 値を修正したら、その値に対する警告済み状態を解除。
+                delete input.dataset.invalidValue;
+                // 修正モードでは、入力欄の変更を即時に「未記録の変更」として扱う。
+                // iPhoneは最終RndでEnterを押さずに記録するため、
+                // 入力欄からフォーカスを移す前でも記録ボタンを有効にする。
+                if (!directDraft.isNew && historyEntryState === 'edit-input') {
+                  const original = directDraft.originalScores[roundIndex];
+                  const originalText = Number.isInteger(original) ? String(original) : '';
+                  const pendingChanged = input.value.trim() !== originalText;
+                  directDraft.changed = pendingChanged ||
+                    directDraft.scores.some((value, index) => index !== roundIndex && value !== directDraft.originalScores[index]) ||
+                    directDraft.distance !== directDraft.originalDistance;
+                  syncHistoryActionButtons();
+                }
+              });
               input.addEventListener('keydown', event => {
                 if (event.key === 'Enter') { event.preventDefault(); finishDirectScoreInput(input, roundIndex, directDraft.isNew); }
                 if (event.key === 'Escape') { event.preventDefault(); resetDirectEntryState(); renderHistory(); }
@@ -1260,9 +1363,6 @@
             });
             picker.append(trigger);
             cell.textContent = ''; cell.append(picker);
-          }
-          if (cellIndex >= 1 && cellIndex <= 6 && isNewDraftRow && historyEntryState === 'new-input' && cellIndex - 1 !== directActiveRound) {
-            cell.addEventListener('click', event => { event.stopPropagation(); playSound('wrong'); });
           }
           if (cellIndex >= 1 && cellIndex <= 6 && value !== '') {
             const roundScore = Number(value);
@@ -1650,6 +1750,7 @@
 
       const previousHistory = historyRecords;
       historyRecords = backup.historyRecords;
+      renumberHistoryRecords();
       if (!persistHistory()) {
         historyRecords = previousHistory;
         return;
@@ -1669,6 +1770,15 @@
       const date = new Date(Number(`20${year}`), Number(month) - 1, Number(day), Number(hour), Number(minute));
       if (date.getFullYear() !== Number(`20${year}`) || date.getMonth() !== Number(month) - 1 || date.getDate() !== Number(day) || date.getHours() !== Number(hour) || date.getMinutes() !== Number(minute)) return Number.MAX_SAFE_INTEGER;
       return date.getTime();
+    }
+
+    // Game №の基準となる履歴原本を、日時順に統一する。
+    // 同じ日時のGameは、並べ替え前の登録順を維持する。
+    function renumberHistoryRecords() {
+      historyRecords = historyRecords
+        .map((record, originalIndex) => ({record, originalIndex}))
+        .sort((a, b) => historyDateSortValue(a.record) - historyDateSortValue(b.record) || a.originalIndex - b.originalIndex)
+        .map(item => item.record);
     }
 
     async function mergeScoreBoardBackup(file) {
@@ -1704,6 +1814,7 @@
 
       const previousHistory = historyRecords;
       historyRecords = merged;
+      renumberHistoryRecords();
       if (!persistHistory()) {
         historyRecords = previousHistory;
         return;
@@ -1725,7 +1836,11 @@
     }
 
     function showHistory() {
-      selectedHistoryId = null;
+      // ScoreBoardに表示中のGame（editingHistoryId）を履歴表でもカレントにする。
+      // 対象レコードが存在しない新規Gameの場合だけ、選択なしで表示する。
+      selectedHistoryId = historyRecords.some(record => record.id === editingHistoryId)
+        ? editingHistoryId
+        : null;
       resetDirectEntryState();
       // 履歴表へ戻るたびに標準状態（日付順・フィルターOFF・Sort OFF）へ戻す。
       historyDistanceFilter = 'all';
@@ -2003,6 +2118,7 @@
         historyRecords.push(record);
         editingHistoryId = record.id;
       }
+      renumberHistoryRecords();
       if (persistHistory()) {
         shotEditUndoSnapshot = null;
         cancelShotEditButton.hidden = true;
